@@ -81,7 +81,7 @@ gofind/
 │   └── e2e_browser.py   Browser test
 ├── .env.example         Every setting, with placeholders (copy to .env)
 ├── render.yaml          Hosting setup for Render
-└── Dockerfile           Container build (used for hosting on Hugging Face Spaces)
+└── Dockerfile           Container build (for Docker hosts)
 ```
 
 ## Configuration
@@ -97,9 +97,7 @@ All settings are environment variables (see `.env.example`). **No passwords or A
 
 ## Hosting
 
-The live app runs on **Hugging Face Spaces** (free) using the `Dockerfile`. The Space builds straight from this repository. On the free plan the app sleeps when nobody uses it, so **the first visit can take a minute**, and the database starts fresh after each restart.
-
-`render.yaml` is also included for hosting on Render instead.
+The app is set up for **Render** (free plan) with `render.yaml`, and can also run on any Docker host with the `Dockerfile`. On a free plan the server sleeps when nobody uses it, so **the first visit can take about a minute**, and the database starts fresh after each restart.
 
 ## Known limitations
 
