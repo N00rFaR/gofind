@@ -188,10 +188,12 @@ function requireStaff(req, res, next) {
 function csrfGuard(req, res, next) {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
   const origin = req.headers.origin;
-  const host = req.headers.host;
+  // Behind a hosting proxy (Render, Hugging Face) the public host may arrive in X-Forwarded-Host.
+  const hosts = [req.headers.host];
+  if (process.env.TRUST_PROXY && req.headers['x-forwarded-host']) hosts.push(String(req.headers['x-forwarded-host']).split(',')[0].trim());
   if (origin) {
     try {
-      if (new URL(origin).host !== host) return res.status(403).json({ error: 'Request blocked.', code: 'bad_origin' });
+      if (!hosts.includes(new URL(origin).host)) return res.status(403).json({ error: 'Request blocked.', code: 'bad_origin' });
     } catch {
       return res.status(403).json({ error: 'Request blocked.', code: 'bad_origin' });
     }

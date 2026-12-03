@@ -81,7 +81,7 @@ gofind/
 │   └── e2e_browser.py   Browser test
 ├── .env.example         Every setting, with placeholders (copy to .env)
 ├── render.yaml          Hosting setup for Render
-└── Dockerfile           Optional container build
+└── Dockerfile           Container build (used for hosting on Hugging Face Spaces)
 ```
 
 ## Configuration
@@ -93,11 +93,13 @@ All settings are environment variables (see `.env.example`). **No passwords or A
 | `DEV_ACCOUNT_PASSWORD` | Password for the three test accounts. Without it, no test accounts are created |
 | `ANTHROPIC_API_KEY` | Optional. Lets Claude help the assistant understand messages; matches and statuses always come from the database |
 | `NODE_ENV=production` | Secure cookies and HTTPS-only settings when hosted |
-| `TRUST_PROXY` | Set to `1` when hosted behind a proxy (Render, Heroku) |
+| `TRUST_PROXY` | Set to `1` when hosted behind a proxy (Hugging Face, Render) |
 
 ## Hosting
 
-The app is hosted on **Render** (free plan) using `render.yaml`. On the free plan the server sleeps after 15 minutes without visitors, so **the first visit can take about a minute**, and the database starts fresh after each restart.
+The live app runs on **Hugging Face Spaces** (free) using the `Dockerfile`. The Space builds straight from this repository. On the free plan the app sleeps when nobody uses it, so **the first visit can take a minute**, and the database starts fresh after each restart.
+
+`render.yaml` is also included for hosting on Render instead.
 
 ## Known limitations
 
