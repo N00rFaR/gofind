@@ -1,0 +1,27 @@
+{
+  "name": "gofind-aui-lost-and-found",
+  "version": "2.0.0",
+  "description": "GoFind — Al Akhawayn University Lost & Found (Node.js + SQLite)",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "test": "node --test --test-concurrency=1 tests/unit/matching.test.js tests/unit/validation.test.js tests/unit/assistant.test.js tests/api.test.js",
+    "test:unit": "node --test tests/unit/matching.test.js tests/unit/validation.test.js tests/unit/assistant.test.js",
+    "test:api": "node --test --test-concurrency=1 tests/api.test.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "better-sqlite3": "^11.10.0",
+    "express": "^4.22.3",
+    "ldapts": "^7.4.0",
+    "multer": "^1.4.5-lts.1"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  }
+}
