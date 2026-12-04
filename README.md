@@ -24,7 +24,7 @@ CSC 3324 Software Engineering · Al Akhawayn University · Fall 2026
 |---|---|
 | Hosted app | https://agent-6b120293b0aba8e--project-deployment-300a2a.netlify.app/#/ |
 | Code repository | https://github.com/N00rFaR/gofind |
-| Figma prototype | _add your Figma link here_ |
+| Figma prototype | https://www.figma.com/design/tGutKgSkWH0jzjgAJoi2te/AUI-Lost-And-Found?node-id=8-2 |
 | Testing notes (login details, sample inputs) | [`TESTING.md`](TESTING.md) |
 
 ## How it runs on Netlify
