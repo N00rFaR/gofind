@@ -1,17 +1,10 @@
-'use strict';
 // Unit tests for input checks: report forms, sign-in identifiers and statuses.
-const os = require('node:os');
-const path = require('node:path');
-const fs = require('node:fs');
-// These modules open the database when loaded, so point them at a throwaway folder.
-process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'gofind-unit-'));
-process.env.SEED_DEV_ACCOUNTS = 'false';
 
-const { test } = require('node:test');
-const assert = require('node:assert/strict');
-const { validateReport } = require('../../server/reports');
-const { parseIdentifier } = require('../../server/auth');
-const { statusLabel, statusExplanation, STATUS_IDS } = require('../../server/statuses');
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { validateReport } from '../../server/reports.js';
+import { parseIdentifier } from '../../server/auth.js';
+import { statusLabel, statusExplanation, STATUS_IDS } from '../../server/statuses.js';
 
 const today = new Date().toISOString().slice(0, 10);
 const goodLost = {

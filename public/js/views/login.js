@@ -55,7 +55,8 @@ export function renderLogin({ meta, onSignedIn }) {
 
   const devNote = devMode ? h('div', { class: 'alert alert-warn dev-note' }, icon('info'), h('div', null,
     h('b', null, 'Development sign-in. '),
-    'This server is not yet connected to AUI\'s account system, so real AUI passwords will not work here. Use one of the test accounts set up by the administrator (see the README).')) : null;
+    'This server is not yet connected to AUI\'s account system, so real AUI emails and passwords will not work here. Sign in with a test account: ',
+    h('b', null, '110001'), ' or ', h('b', null, '110002'), ' (students), ', h('b', null, '900001'), ' (staff), with the test password set by the administrator.')) : null;
 
   return h('div', { class: 'login-page' },
     h('section', { class: 'login-side', 'aria-hidden': 'false' },

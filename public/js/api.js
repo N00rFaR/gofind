@@ -20,7 +20,7 @@ export async function api(path, { method = 'GET', body, form } = {}) {
   try {
     res = await fetch(`/api${path}`, { method, headers, body: payload, credentials: 'same-origin' });
   } catch {
-    throw new ApiError('I can\'t reach the GoFind server right now. If you are running it yourself, check that the Terminal window with "npm start" is still open, then try again.', 0);
+    throw new ApiError('I can\'t reach the GoFind server right now. Please check your internet connection and try again.', 0);
   }
   let data = {};
   try { data = await res.json(); } catch { /* empty body */ }

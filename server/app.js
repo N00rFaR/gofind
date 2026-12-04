@@ -1,29 +1,28 @@
-'use strict';
-const express = require('express');
-const path = require('path');
-const config = require('./config');
-const { db } = require('./db');
-const auth = require('./auth');
-const events = require('./events');
-const reports = require('./reports');
-const assistant = require('./assistant');
-const matching = require('./matching');
-const { STATUSES } = require('./statuses');
+// The GoFind API (Express). The static front end in public/ is served by
+// Netlify's CDN; this app only answers /api/* requests.
+import express from 'express';
+import config from './config.js';
+import { query } from './db.js';
+import * as auth from './auth.js';
+import * as events from './events.js';
+import { router as reportsRouter } from './reports.js';
+import * as assistant from './assistant.js';
+import * as matching from './matching.js';
+import { STATUSES } from './statuses.js';
 
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', process.env.TRUST_PROXY ? Number(process.env.TRUST_PROXY) || process.env.TRUST_PROXY : 'loopback');
 
-// Security headers for every response.
+// Security headers for every API response.
 app.use((_req, res, next) => {
   res.set({
-    'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+    'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
     'X-Frame-Options': 'DENY',
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
     'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
   });
-  if (config.isProduction) res.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   next();
 });
 
@@ -49,7 +48,7 @@ api.get('/meta', (_req, res) => {
       connectedToAui: provider.name !== 'local' && (provider.configured ? provider.configured() : true),
       emailDomain: config.emailDomain,
     },
-    assistant: { engine: config.ai.apiKey ? 'claude' : 'built-in' },
+    assistant: { engine: config.ai.enabled ? 'claude' : 'built-in' },
   });
 });
 
@@ -57,20 +56,20 @@ api.post('/auth/login', wrap(async (req, res) => {
   const user = await auth.login(req, res);
   res.json({ user });
 }));
-api.post('/auth/logout', (req, res) => {
-  auth.destroySession(req, res);
+api.post('/auth/logout', wrap(async (req, res) => {
+  await auth.destroySession(req, res);
   res.json({ ok: true });
-});
+}));
 api.get('/auth/me', (req, res) => {
   res.json({ user: req.user || null });
 });
 
-api.put('/me/theme', auth.requireAuth, (req, res) => {
+api.put('/me/theme', auth.requireAuth, wrap(async (req, res) => {
   const theme = req.body && req.body.theme;
   if (!['light', 'dark'].includes(theme)) return res.status(400).json({ error: 'Theme must be light or dark.' });
-  db.prepare('UPDATE users SET theme = ? WHERE id = ?').run(theme, req.user.id);
+  await query('UPDATE users SET theme = $1 WHERE id = $2', [theme, req.user.id]);
   res.json({ theme });
-});
+}));
 
 api.get('/events', auth.requireAuth, (req, res) => events.subscribe(req, res));
 
@@ -78,21 +77,18 @@ api.post('/assistant', auth.requireAuth, wrap(async (req, res) => {
   res.json(await assistant.respond(req.user, req.body || {}));
 }));
 
-api.use(reports.router);
+api.use(reportsRouter);
 api.use((_req, res) => res.status(404).json({ error: 'Not found.' }));
 
 app.use('/api', api);
-
-// Static front end (single-page app).
-const pub = path.join(__dirname, '..', 'public');
-app.use(express.static(pub, { index: false, maxAge: config.isProduction ? '1h' : 0 }));
-app.get('*', (_req, res) => res.sendFile(path.join(pub, 'index.html')));
+app.use((_req, res) => res.status(404).json({ error: 'Not found.' }));
 
 // Errors: friendly message, no stack traces sent to the browser.
 // eslint-disable-next-line no-unused-vars
 app.use((err, _req, res, _next) => {
   const status = err.status || (err.type === 'entity.parse.failed' ? 400 : 500);
   if (status >= 500) console.error(err);
+  if (res.headersSent) return res.end();
   res.status(status).json({
     error: status >= 500 ? 'Something went wrong on our side. Please try again.' : err.message,
     code: err.code,
@@ -100,17 +96,4 @@ app.use((err, _req, res, _next) => {
   });
 });
 
-// Never let one bad request take the whole server down.
-process.on('unhandledRejection', (err) => console.error('[unhandledRejection]', err));
-process.on('uncaughtException', (err) => console.error('[uncaughtException]', err));
-
-if (require.main === module) {
-  app.listen(config.port, () => {
-    const p = auth.activeProvider();
-    console.log(`GoFind running on http://localhost:${config.port}`);
-    console.log(`Sign-in provider: ${p.label}`);
-    console.log(`Assistant: ${config.ai.apiKey ? 'Claude (' + config.ai.model + ')' : 'built-in (no ANTHROPIC_API_KEY set)'}`);
-  });
-}
-
-module.exports = app;
+export default app;

@@ -1,7 +1,6 @@
-'use strict';
 // Text understanding and match scoring, ported from GoFind's original
 // on-device engine (same vocabulary, weights and evidence rules).
-const vocab = require('./vocab.json');
+import vocab from './vocab.js';
 
 const W = { category: 0.38, color: 0.18, features: 0.32, area: 0.08, recency: 0.04 };
 const RULES = { possibleThreshold: 0.5, strongThreshold: 0.75, minVerified: 1, evidenceCap: 0.62, ceiling: 0.95 };
@@ -161,4 +160,4 @@ const label = {
   area: (id) => areaById[id]?.label || 'Campus',
 };
 
-module.exports = { parseText, reportAttributes, score, rank, label, vocab, catById, colorById, areaById, RULES, normalize };
+export { parseText, reportAttributes, score, rank, label, vocab, catById, colorById, areaById, RULES, normalize };

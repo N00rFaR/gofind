@@ -1,16 +1,9 @@
-'use strict';
 // Unit tests for how the assistant reads a conversation (the deterministic part).
 // Whether its decisions are good overall is checked by the evals in tests/api.test.js.
-const os = require('node:os');
-const path = require('node:path');
-const fs = require('node:fs');
-process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'gofind-unit-'));
-process.env.SEED_DEV_ACCOUNTS = 'false';
-process.env.ANTHROPIC_API_KEY = '';
 
-const { test } = require('node:test');
-const assert = require('node:assert/strict');
-const { understand } = require('../../server/assistant');
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { understand } from '../../server/assistant.js';
 
 test('understand recognises a lost item', () => {
   assert.equal(understand(['I lost my wallet']).intent, 'lost');

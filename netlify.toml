@@ -1,0 +1,12 @@
+# The front end (public/) is served as static files. The API runs as a
+# Netlify Server (netlify/server/index.js) on /api/*, backed by Netlify
+# Database (migrations in netlify/database/migrations) and Netlify Blobs
+# (report photos).
+[build]
+  publish = "public"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Frame-Options = "DENY"
+    X-Content-Type-Options = "nosniff"

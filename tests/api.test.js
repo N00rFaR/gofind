@@ -1,20 +1,17 @@
-'use strict';
-// End-to-end API tests: run with `npm test`.
-// Starts the real server on a temporary database and exercises the student,
-// staff and security workflows over HTTP.
-const { test, before, after } = require('node:test');
-const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
+// End-to-end API tests: run with `npm run test:api`.
+// Exercises the student, staff and security workflows over HTTP against a
+// running GoFind (for example `netlify dev`) with a FRESH, empty database and
+// the built-in assistant:
+//
+//   DEV_ACCOUNT_PASSWORD=<test password> ASSISTANT_ENGINE=built-in netlify dev --port 8889
+//   DEV_ACCOUNT_PASSWORD=<test password> GOFIND_URL=http://localhost:8889 npm run test:api
+//
+// Never point it at production: it creates reports with the test accounts.
+import { test, before } from 'node:test';
+import assert from 'node:assert/strict';
 
-const PORT = 3999;
-const BASE = `http://localhost:${PORT}`;
-// A fresh random password for each test run, passed to the test server through an environment variable.
-const PASSWORD = require('crypto').randomBytes(12).toString('base64url');
-let server;
-let dataDir;
+const BASE = (process.env.GOFIND_URL || 'http://localhost:8889').replace(/\/$/, '');
+const PASSWORD = process.env.DEV_ACCOUNT_PASSWORD;
 
 class Client {
   constructor() { this.cookie = ''; }
@@ -41,17 +38,10 @@ const lostReport = (extra = {}) => ({
 });
 
 before(async () => {
-  dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gofind-test-'));
-  server = spawn(process.execPath, [path.join(__dirname, '..', 'server', 'index.js')], {
-    env: { ...process.env, PORT: String(PORT), DATA_DIR: dataDir, NODE_ENV: 'test', SEED_DEV_ACCOUNTS: 'true', DEV_ACCOUNT_PASSWORD: PASSWORD, ANTHROPIC_API_KEY: '', AUTH_PROVIDER: 'local' },
-    stdio: 'ignore',
-  });
-  for (let i = 0; i < 50; i++) {
-    try { await fetch(`${BASE}/api/meta`); return; } catch { await new Promise((r) => setTimeout(r, 100)); }
-  }
-  throw new Error('server did not start');
+  if (!PASSWORD) throw new Error('Set DEV_ACCOUNT_PASSWORD to the password of the test accounts.');
+  const r = await fetch(`${BASE}/api/meta`);
+  if (!r.ok) throw new Error(`GoFind is not reachable at ${BASE}`);
 });
-after(() => { server.kill(); fs.rmSync(dataDir, { recursive: true, force: true }); });
 
 const student = new Client();
 const student2 = new Client();

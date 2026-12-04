@@ -1,18 +1,18 @@
-'use strict';
 // Authentication, sessions and role checks.
 //
 // The role (student / staff) is ALWAYS read from the identity provider's
 // record — never from anything the user types or sends from the browser.
-const crypto = require('crypto');
-const bcrypt = require('bcryptjs');
-const config = require('./config');
-const { db, audit } = require('./db');
+import crypto from 'node:crypto';
+import bcrypt from 'bcryptjs';
+import { getContext } from '@netlify/server';
+import config from './config.js';
+import { query, one, audit, ensureSeeded } from './db.js';
 
 const COOKIE = 'gf_session';
 // Random value hashed once, so unknown users take as long to reject as known ones.
 const DUMMY_HASH = bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), 10);
 
-class AuthError extends Error {
+export class AuthError extends Error {
   constructor(message, status = 401, code = 'invalid_credentials') {
     super(message);
     this.status = status;
@@ -21,7 +21,7 @@ class AuthError extends Error {
 }
 
 // ---------------------------------------------------------------- identifiers
-function parseIdentifier(raw) {
+export function parseIdentifier(raw) {
   const value = String(raw || '').trim();
   if (!value) throw new AuthError('Please enter your AUI ID or AUI email address.', 400, 'missing_identifier');
   if (value.includes('@')) {
@@ -39,15 +39,18 @@ function parseIdentifier(raw) {
 }
 
 // ------------------------------------------------------------------ providers
-const findByIdentifier = db.prepare(
-  'SELECT * FROM users WHERE active = 1 AND (aui_id = @id OR email = @email) LIMIT 1'
-);
+function findByIdentifier(ident) {
+  return ident.kind === 'id'
+    ? one('SELECT * FROM users WHERE active AND aui_id = $1 LIMIT 1', [ident.id])
+    : one('SELECT * FROM users WHERE active AND lower(email) = $1 LIMIT 1', [ident.email]);
+}
 
 const localProvider = {
   name: 'local',
   label: 'Development account directory (not connected to AUI)',
   async authenticate(ident, password) {
-    const user = findByIdentifier.get({ id: ident.kind === 'id' ? ident.id : '\u0000', email: ident.kind === 'email' ? ident.email : '\u0000' });
+    await ensureSeeded();
+    const user = await findByIdentifier(ident);
     // Always run bcrypt so response time does not reveal whether an account exists.
     const ok = await bcrypt.compare(password, (user && user.password_hash) || DUMMY_HASH);
     if (!user || !user.password_hash || !ok) return null;
@@ -65,7 +68,7 @@ const ldapProvider = {
     if (!this.configured()) {
       throw new AuthError('AUI sign-in is not configured on this server yet. Please contact IT.', 503, 'provider_not_configured');
     }
-    const { Client } = require('ldapts');
+    const { Client } = await import('ldapts');
     const esc = (s) => String(s).replace(/[\\*()\0]/g, (c) => '\\' + c.charCodeAt(0).toString(16).padStart(2, '0'));
     const email = ident.email || `${ident.id}@${config.emailDomain}`;
     const bindDn = config.ldap.bindTemplate.replace('{email}', email).replace('{id}', ident.id);
@@ -96,84 +99,107 @@ const ldapProvider = {
         role: isStaff ? 'staff' : 'student',
       };
       // Keep a local profile row (no password stored) so reports can reference it.
-      db.prepare(`INSERT INTO users (aui_id, email, name, role, source) VALUES (@aui_id, @email, @name, @role, 'ldap')
-        ON CONFLICT(email) DO UPDATE SET name = excluded.name, role = excluded.role, aui_id = excluded.aui_id, source = 'ldap'`).run(profile);
-      return db.prepare('SELECT * FROM users WHERE email = ?').get(profile.email);
+      return await one(
+        `INSERT INTO users (aui_id, email, name, role, source) VALUES ($1, $2, $3, $4, 'ldap')
+         ON CONFLICT (email) DO UPDATE SET name = excluded.name, role = excluded.role, aui_id = excluded.aui_id, source = 'ldap'
+         RETURNING *`,
+        [profile.aui_id, profile.email, profile.name, profile.role]
+      );
     } finally {
       client.unbind().catch(() => {});
     }
   },
 };
 
-const providers = { local: localProvider, ldap: ldapProvider };
-function activeProvider() {
+export const providers = { local: localProvider, ldap: ldapProvider };
+export function activeProvider() {
   return providers[config.authProvider] || localProvider;
 }
 
 // ------------------------------------------------------- login rate limiting
-const attempts = new Map(); // key -> { count, until }
-function checkRate(key) {
-  const a = attempts.get(key);
-  if (a && a.until > Date.now() && a.count >= 5) {
-    const mins = Math.ceil((a.until - Date.now()) / 60000);
+// Stored in the database so the limit holds across server instances and restarts.
+const MAX_FAILURES = 5;
+async function checkRate(key) {
+  const a = await one("SELECT count, until FROM login_attempts WHERE key = $1 AND until > now()", [key]);
+  if (a && a.count >= MAX_FAILURES) {
+    const mins = Math.max(1, Math.ceil((new Date(a.until).getTime() - Date.now()) / 60000));
     throw new AuthError(`Too many failed attempts. Please wait ${mins} minute${mins > 1 ? 's' : ''} and try again.`, 429, 'rate_limited');
   }
 }
-function noteFailure(key) {
-  const a = attempts.get(key);
-  if (!a || a.until < Date.now()) attempts.set(key, { count: 1, until: Date.now() + 15 * 60000 });
-  else a.count++;
+async function noteFailure(key) {
+  await query(
+    `INSERT INTO login_attempts (key, count, until) VALUES ($1, 1, now() + interval '15 minutes')
+     ON CONFLICT (key) DO UPDATE SET
+       count = CASE WHEN login_attempts.until < now() THEN 1 ELSE login_attempts.count + 1 END,
+       until = CASE WHEN login_attempts.until < now() THEN now() + interval '15 minutes' ELSE login_attempts.until END`,
+    [key]
+  );
 }
 
 // ------------------------------------------------------------------ sessions
 const hashToken = (t) => crypto.createHash('sha256').update(t).digest('hex');
 
-function createSession(res, userId) {
-  const token = crypto.randomBytes(32).toString('base64url');
-  const expires = new Date(Date.now() + config.sessionHours * 3600e3);
-  db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?,?,?)').run(hashToken(token), userId, expires.toISOString());
-  res.cookie(COOKIE, token, {
-    httpOnly: true, sameSite: 'lax', secure: config.cookieSecure, path: '/', expires,
-  });
+function isLocalRequest(req) {
+  const host = String(req.headers.host || '').replace(/:\d+$/, '');
+  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+}
+function cookieOptions(req) {
+  return { httpOnly: true, sameSite: 'lax', secure: config.cookieSecure ?? !isLocalRequest(req), path: '/' };
 }
 
-function destroySession(req, res) {
+async function createSession(req, res, userId) {
+  const token = crypto.randomBytes(32).toString('base64url');
+  const expires = new Date(Date.now() + config.sessionHours * 3600e3);
+  await query('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, $3)', [hashToken(token), userId, expires.toISOString()]);
+  res.cookie(COOKIE, token, { ...cookieOptions(req), expires });
+}
+
+export async function destroySession(req, res) {
   const token = readCookie(req, COOKIE);
-  if (token) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hashToken(token));
-  res.clearCookie(COOKIE, { path: '/', httpOnly: true, sameSite: 'lax', secure: config.cookieSecure });
+  if (token) await query('DELETE FROM sessions WHERE token_hash = $1', [hashToken(token)]);
+  res.clearCookie(COOKIE, cookieOptions(req));
 }
 
 function readCookie(req, name) {
   const header = req.headers.cookie || '';
   for (const part of header.split(';')) {
     const i = part.indexOf('=');
-    if (i > 0 && part.slice(0, i).trim() === name) return decodeURIComponent(part.slice(i + 1).trim());
+    if (i > 0 && part.slice(0, i).trim() === name) {
+      try {
+        return decodeURIComponent(part.slice(i + 1).trim());
+      } catch {
+        return null;
+      }
+    }
   }
   return null;
 }
 
-const sessionLookup = db.prepare(`SELECT u.id, u.aui_id, u.email, u.name, u.role, u.theme, s.expires_at
-  FROM sessions s JOIN users u ON u.id = s.user_id
-  WHERE s.token_hash = ? AND u.active = 1`);
-
 // Attaches req.user when a valid session cookie is present.
-function sessionMiddleware(req, _res, next) {
-  const token = readCookie(req, COOKIE);
-  if (token) {
-    const row = sessionLookup.get(hashToken(token));
-    if (row && row.expires_at > new Date().toISOString()) {
-      req.user = { id: row.id, auiId: row.aui_id, email: row.email, name: row.name, role: row.role, theme: row.theme };
+export async function sessionMiddleware(req, _res, next) {
+  try {
+    const token = readCookie(req, COOKIE);
+    if (token) {
+      const row = await one(
+        `SELECT u.id, u.aui_id, u.email, u.name, u.role, u.theme
+         FROM sessions s JOIN users u ON u.id = s.user_id
+         WHERE s.token_hash = $1 AND u.active AND s.expires_at > now()`,
+        [hashToken(token)]
+      );
+      if (row) req.user = { id: row.id, auiId: row.aui_id, email: row.email, name: row.name, role: row.role, theme: row.theme };
     }
+    next();
+  } catch (err) {
+    next(err);
   }
-  next();
 }
 
-function requireAuth(req, res, next) {
+export function requireAuth(req, res, next) {
   if (!req.user) return res.status(401).json({ error: 'Please sign in to continue.', code: 'not_signed_in' });
   next();
 }
 
-function requireStaff(req, res, next) {
+export function requireStaff(req, res, next) {
   if (!req.user) return res.status(401).json({ error: 'Please sign in to continue.', code: 'not_signed_in' });
   if (req.user.role !== 'staff') {
     audit(req.user.id, 'denied_staff_access', { path: req.originalUrl });
@@ -185,12 +211,18 @@ function requireStaff(req, res, next) {
 // Blocks cross-site form posts: every state-changing API call must come from
 // our own pages (same Origin) and carry the X-Requested-With header that
 // browsers will not add to a cross-site form submission.
-function csrfGuard(req, res, next) {
+export function csrfGuard(req, res, next) {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
   const origin = req.headers.origin;
-  // Behind a hosting proxy (Render, Hugging Face) the public host may arrive in X-Forwarded-Host.
+  // Behind Netlify's proxy the public host may also arrive in X-Forwarded-Host.
   const hosts = [req.headers.host];
-  if (process.env.TRUST_PROXY && req.headers['x-forwarded-host']) hosts.push(String(req.headers['x-forwarded-host']).split(',')[0].trim());
+  if (req.headers['x-forwarded-host']) hosts.push(String(req.headers['x-forwarded-host']).split(',')[0].trim());
+  try {
+    // The public URL of this request, as Netlify received it.
+    hosts.push(getContext().url.host);
+  } catch {
+    // Not running on Netlify (e.g. plain `node`): Host is the public host.
+  }
   if (origin) {
     try {
       if (!hosts.includes(new URL(origin).host)) return res.status(403).json({ error: 'Request blocked.', code: 'bad_origin' });
@@ -202,27 +234,22 @@ function csrfGuard(req, res, next) {
   next();
 }
 
-async function login(req, res) {
+export async function login(req, res) {
   const { identifier, password } = req.body || {};
   const ident = parseIdentifier(identifier);
   if (!password || typeof password !== 'string') throw new AuthError('Please enter your password.', 400, 'missing_password');
   const rateKey = `${req.ip}|${ident.id.toLowerCase()}`;
-  checkRate(rateKey);
+  await checkRate(rateKey);
   const user = await activeProvider().authenticate(ident, password);
   if (!user) {
-    noteFailure(rateKey);
-    audit(null, 'login_failed', { identifier: ident.kind === 'email' ? ident.email : ident.id });
+    await noteFailure(rateKey);
+    await audit(null, 'login_failed', { identifier: ident.kind === 'email' ? ident.email : ident.id });
     throw new AuthError('The AUI ID/email or password is incorrect. Please check and try again.');
   }
-  attempts.delete(rateKey);
-  createSession(res, user.id);
-  db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(new Date().toISOString(), user.id);
-  db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(new Date().toISOString());
-  audit(user.id, 'login', null);
+  await query('DELETE FROM login_attempts WHERE key = $1 OR until < now()', [rateKey]);
+  await createSession(req, res, user.id);
+  await query('UPDATE users SET last_login_at = now() WHERE id = $1', [user.id]);
+  await query('DELETE FROM sessions WHERE expires_at < now()');
+  await audit(user.id, 'login', null);
   return { id: user.id, auiId: user.aui_id, email: user.email, name: user.name, role: user.role, theme: user.theme };
 }
-
-module.exports = {
-  AuthError, login, destroySession, sessionMiddleware, requireAuth, requireStaff, csrfGuard,
-  activeProvider, providers, parseIdentifier,
-};

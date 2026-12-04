@@ -1,13 +1,13 @@
 """Browser end-to-end test of the required workflows (student, staff, theme).
 
 Usage:  pip install playwright && playwright install chromium
-        python3 tests/e2e_browser.py http://localhost:3000 [screenshot_dir]
+        python3 tests/e2e_browser.py http://localhost:8889 [screenshot_dir]
 Run it against a fresh server with the development accounts seeded.
 """
 import asyncio, sys, os
 from playwright.async_api import async_playwright, expect
 
-BASE = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:3000'
+BASE = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8889'
 SHOTS = sys.argv[2] if len(sys.argv) > 2 else None
 PW = os.environ['DEV_ACCOUNT_PASSWORD']  # same value the server was started with
 CHROME = os.environ.get('CHROME_PATH')

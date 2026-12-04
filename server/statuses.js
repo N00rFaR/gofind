@@ -1,7 +1,6 @@
-'use strict';
 // The single list of report statuses. The database, the staff desk and the
 // student tracker all read from here, so they can never disagree.
-const STATUSES = [
+export const STATUSES = [
   {
     id: 'submitted',
     label: 'Submitted',
@@ -34,15 +33,14 @@ const STATUSES = [
   },
 ];
 
-const STATUS_IDS = STATUSES.map((s) => s.id);
+export const STATUS_IDS = STATUSES.map((s) => s.id);
 const byId = Object.fromEntries(STATUSES.map((s) => [s.id, s]));
 
-function statusLabel(id) {
+export function statusLabel(id) {
   return byId[id] ? byId[id].label : id;
 }
-function statusExplanation(id, type) {
+export function statusExplanation(id, type) {
   const s = byId[id];
   return s ? s[type === 'found' ? 'found' : 'lost'] : '';
 }
 
-module.exports = { STATUSES, STATUS_IDS, statusLabel, statusExplanation };

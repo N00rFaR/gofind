@@ -18,19 +18,30 @@ CSC 3324 Software Engineering · Al Akhawayn University · Fall 2026
 | Hiba Ait Salah |
 | Aya Drissi |
 
-## Run it locally
+## Links
 
-You need **Node.js 20 or newer** (`node -v`).
+| What | Link |
+|---|---|
+| Hosted app | https://project-deployment-300a2a.netlify.app |
+| Code repository | https://github.com/N00rFaR/gofind |
+| Figma prototype | _add your Figma link here_ |
+| Testing notes (login details, sample inputs) | [`TESTING.md`](TESTING.md) |
 
-```bash
-git clone <this repository>
-cd gofind
-npm install
-cp .env.example .env        # then edit .env: set DEV_ACCOUNT_PASSWORD to any password
-npm start                   # → http://localhost:3000
-```
+## How it runs on Netlify
 
-Three **test accounts** are created on first start, all using the `DEV_ACCOUNT_PASSWORD` you chose. You can sign in with the ID or the email:
+| Part | Where it lives | Netlify feature |
+|---|---|---|
+| Front end (HTML, CSS, JavaScript, AUI logo, fonts) | `public/` | Static files on the CDN |
+| API (`/api/*`): sign-in, reports, staff desk, assistant, live updates | `netlify/server/index.js` → `server/` | Netlify Server (Express) |
+| Users, sessions, reports, updates, notifications | `db/schema.ts`, migrations in `netlify/database/migrations/` | Netlify Database (Postgres) |
+| Report photos | `server/reports.js` | Netlify Blobs (`report-photos` store) |
+| Assistant language understanding | `server/assistant.js` | AI Gateway (Claude, no API key needed) |
+
+Data is permanent: reports, accounts and photos survive restarts and redeploys. Netlify applies database migrations automatically on each deploy.
+
+## Test accounts
+
+Three **test accounts** are created when the `DEV_ACCOUNT_PASSWORD` environment variable is set (in Netlify: open Manage and search for "environment variables", scope it to Functions, then redeploy). All three use that password, and you can sign in with the ID or the email:
 
 | Role | AUI ID | Email |
 |---|---|---|
@@ -38,15 +49,34 @@ Three **test accounts** are created on first start, all using the `DEV_ACCOUNT_P
 | Student | `110002` | `test.student2@aui.ma` |
 | Staff | `900001` | `test.staff@aui.ma` |
 
-These are test accounts, not real AUI accounts. The role (student or staff) comes from the account, never from the login form.
+These are test accounts, not real AUI accounts. The role (student or staff) comes from the account, never from the login form. If you change `DEV_ACCOUNT_PASSWORD` and redeploy, the test accounts switch to the new password.
+
+## Run it locally
+
+You need **Node.js 24 or newer** and the Netlify CLI.
+
+```bash
+npm install
+netlify dev --port 8889     # → http://localhost:8889
+```
+
+`netlify dev` serves `public/` and runs the API with local Netlify Database and Blobs.
 
 ## Run the tests
 
 ```bash
-npm test            # all 45 tests: 27 unit tests + 18 API tests
-npm run test:unit   # only the unit tests (fast, no server needed)
-npm run test:api    # only the API tests (starts a throwaway server)
+npm test            # 27 unit tests (fast, no server or database needed)
+npm run test:api    # 18 API tests against a running GoFind with a fresh, empty database
 ```
+
+The API tests need the server's test password and the built-in assistant, for example:
+
+```bash
+DEV_ACCOUNT_PASSWORD=<test password> ASSISTANT_ENGINE=built-in netlify dev --port 8889
+DEV_ACCOUNT_PASSWORD=<test password> GOFIND_URL=http://localhost:8889 npm run test:api
+```
+
+Never point the API tests at the live site: they create reports with the test accounts.
 
 | Test file | Kind | What it checks |
 |---|---|---|
@@ -61,28 +91,30 @@ Unit tests cover the **deterministic** parts (input checks, calculations, text p
 ## Project structure
 
 ```
-gofind/
-├── server/              Back end (Node.js + Express)
-│   ├── index.js         App setup, security headers, routes
-│   ├── config.js        Settings from environment variables
-│   ├── db.js            SQLite database: users, reports, updates, notifications
-│   ├── auth.js          Sign-in, sessions, student/staff permissions
-│   ├── reports.js       Reports: create, track, staff desk, photos
-│   ├── assistant.js     AI assistant (built-in, optional Claude)
-│   ├── matching.js      Reads descriptions and scores possible matches
-│   ├── events.js        Live updates (Server-Sent Events)
-│   ├── statuses.js      The five statuses and what they mean
-│   └── vocab.json       Categories, colours, campus areas
-├── public/              Front end (HTML, CSS, JavaScript, AUI logo)
-│   └── js/views/        One file per page: login, home, forms, My Reports, assistant, staff desk
-├── tests/
-│   ├── unit/            Unit tests
-│   ├── api.test.js      API tests
-│   └── e2e_browser.py   Browser test
-├── .env.example         Every setting, with placeholders (copy to .env)
-├── render.yaml          Hosting setup for Render
-└── Dockerfile           Container build (for Docker hosts)
+├── public/                  Front end (served as static files)
+│   ├── _headers             Security headers (strict Content Security Policy)
+│   └── js/views/            One file per page: login, home, forms, My Reports, assistant, staff desk
+├── netlify/
+│   ├── server/index.js      Netlify Server entry: runs the API on /api/*
+│   └── database/migrations/ Database migrations (applied by Netlify on deploy)
+├── server/                  Back end (Node.js + Express)
+│   ├── app.js               App setup, security headers, routes
+│   ├── config.js            Settings from environment variables
+│   ├── db.js                Netlify Database queries, report codes, test accounts
+│   ├── auth.js              Sign-in, sessions, rate limiting, student/staff permissions
+│   ├── reports.js           Reports: create, track, staff desk, photos (Netlify Blobs)
+│   ├── assistant.js         AI assistant (built-in rules + Claude via AI Gateway)
+│   ├── matching.js          Reads descriptions and scores possible matches
+│   ├── events.js            Live updates (Server-Sent Events)
+│   ├── statuses.js          The five statuses and what they mean
+│   └── vocab.js             Categories, colours, campus areas
+├── db/schema.ts             Database tables (Drizzle ORM)
+├── drizzle.config.ts        Migration generator settings
+├── tests/                   Unit, API and browser tests
+└── .env.example             Every setting, with placeholders
 ```
+
+After changing `db/schema.ts`, create a migration with `npx drizzle-kit generate --name <what_changed>`.
 
 ## Configuration
 
@@ -91,16 +123,13 @@ All settings are environment variables (see `.env.example`). **No passwords or A
 | Variable | Purpose |
 |---|---|
 | `DEV_ACCOUNT_PASSWORD` | Password for the three test accounts. Without it, no test accounts are created |
-| `ANTHROPIC_API_KEY` | Optional. Lets Claude help the assistant understand messages; matches and statuses always come from the database |
-| `NODE_ENV=production` | Secure cookies and HTTPS-only settings when hosted |
-| `TRUST_PROXY` | Set to `1` when hosted behind a proxy (Hugging Face, Render) |
-
-## Hosting
-
-The app is set up for **Render** (free plan) with `render.yaml`, and can also run on any Docker host with the `Dockerfile`. On a free plan the server sleeps when nobody uses it, so **the first visit can take about a minute**, and the database starts fresh after each restart.
+| `ASSISTANT_ENGINE` | Optional. Set to `built-in` to switch off Claude and use only the rule-based assistant |
+| `ANTHROPIC_MODEL` | Optional. Claude model for the assistant (default `claude-sonnet-5-5`). Matches and statuses always come from the database |
+| `AUTH_PROVIDER` | `local` (test accounts, default) or `ldap` (AUI directory, needs the `LDAP_*` settings) |
 
 ## Known limitations
 
 - Sign-in uses test accounts. Connecting real AUI accounts needs IT to provide the directory (LDAP) details; the code for it is in `server/auth.js` but untested against AUI.
 - Notifications are in-app only (no email yet).
+- Live updates reach browsers connected to the same server instance instantly; if Netlify runs several instances at once, other browsers see the change within 30 seconds.
 - The smart drop-off box is a design idea, not built.

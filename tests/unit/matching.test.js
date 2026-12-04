@@ -1,9 +1,8 @@
-'use strict';
 // Unit tests for the text-understanding and match-scoring functions.
 // Each test calls one function with fixed inputs and checks the result.
-const { test } = require('node:test');
-const assert = require('node:assert/strict');
-const { parseText, score, reportAttributes, RULES } = require('../../server/matching');
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parseText, score, reportAttributes, RULES } from '../../server/matching.js';
 
 test('parseText finds the category, colour and area in a description', () => {
   const r = parseText('I lost my black backpack in the library');

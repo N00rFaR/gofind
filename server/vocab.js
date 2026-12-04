@@ -1,4 +1,5 @@
-{
+// Categories, colours and campus areas used by the forms and the matcher.
+export default {
  "categories": [
   {
    "id": "backpack",
@@ -890,4 +891,4 @@
   "hp",
   "lenovo"
  ]
-}
+};

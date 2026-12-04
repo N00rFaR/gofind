@@ -1,4 +1,3 @@
-'use strict';
 // GoFind AI assistant.
 //
 // Design rule carried over from the original GoFind: the assistant asks before
@@ -6,10 +5,11 @@
 // this server from the database — the language model, when enabled, only
 // helps understand the user and phrase questions. It never sees other
 // people's identities and can never invent a match or a status.
-const config = require('./config');
-const { db } = require('./db');
-const matching = require('./matching');
-const { statusLabel, statusExplanation } = require('./statuses');
+import Anthropic from '@anthropic-ai/sdk';
+import config from './config.js';
+import { query } from './db.js';
+import * as matching from './matching.js';
+import { statusLabel, statusExplanation } from './statuses.js';
 
 const VALUABLES = new Set(['phone', 'laptop', 'wallet', 'id_card', 'bank_card', 'cashwallet_card', 'watch', 'jewelry', 'keys']);
 
@@ -70,7 +70,7 @@ function isoDaysAgo(d) {
 }
 
 // Combine everything the user has said into one picture of the item.
-function understand(userTurns) {
+export function understand(userTurns) {
   const all = userTurns.join(' . ');
   const lower = ` ${all.toLowerCase()} `;
   const attrs = { category: null, color: null, area: null, features: [], daysAgo: undefined };
@@ -153,11 +153,11 @@ function draftSummary(d) {
 
 // --------------------------------------------------------------- facts
 function ownReports(userId) {
-  return db.prepare('SELECT * FROM reports WHERE user_id = ? ORDER BY id DESC').all(userId);
+  return query('SELECT * FROM reports WHERE user_id = $1 ORDER BY id DESC', [userId]);
 }
 
-function statusFacts(user, codes) {
-  const mine = ownReports(user.id);
+async function statusFacts(user, codes) {
+  const mine = await ownReports(user.id);
   if (!mine.length) {
     return { reply: "You don't have any reports yet. If you lost or found something, tell me about it and I'll help you write a report.", quickReplies: ['I lost something', 'I found something'] };
   }
@@ -177,8 +177,8 @@ function statusFacts(user, codes) {
 
 // Search found reports for a lost-item description. Only safe summaries leave
 // this function: no names, no IDs, no details the student did not mention.
-function findPossibleMatches(user, u) {
-  const candidates = db.prepare(`SELECT * FROM reports WHERE type = 'found' AND status != 'resolved' AND user_id != ?`).all(user.id);
+async function findPossibleMatches(user, u) {
+  const candidates = await query("SELECT * FROM reports WHERE type = 'found' AND status <> 'resolved' AND user_id <> $1", [user.id]);
   const ranked = matching.rank({ ...u.attrs, features: u.attrs.features }, candidates, 3);
   return ranked.map((m) => {
     const said = [];
@@ -195,7 +195,7 @@ function findPossibleMatches(user, u) {
 }
 
 // ------------------------------------------------------- rule-based brain
-function ruleBased(user, messages, state) {
+export async function ruleBased(user, messages, state) {
   const userTurns = messages.filter((m) => m.role === 'user').map((m) => clean(m.content));
   const last = userTurns[userTurns.length - 1] || '';
   const u = understand(userTurns);
@@ -221,7 +221,7 @@ function ruleBased(user, messages, state) {
   }
 
   if (u.intent === 'status') {
-    return { ...out, intent: 'status', ...statusFacts(user, u.codes), state: { asked: [...asked] } };
+    return { ...out, intent: 'status', ...(await statusFacts(user, u.codes)), state: { asked: [...asked] } };
   }
 
   // If the user just answered "no / nothing special", remember that question is done.
@@ -244,9 +244,9 @@ function ruleBased(user, messages, state) {
     if (a.daysAgo === undefined && !asked.has('when')) return ask('when', '**When** did you last have it?', ['Today', 'Yesterday', 'This week', 'Last week']);
 
     // Enough detail: check found reports in the database.
-    out.matches = findPossibleMatches(user, u);
+    out.matches = await findPossibleMatches(user, u);
     out.draft = makeDraft('lost', u, userTurns);
-    const existing = ownReports(user.id).find((r) => r.type === 'lost' && r.status !== 'resolved' && r.category === a.category);
+    const existing = (await ownReports(user.id)).find((r) => r.type === 'lost' && r.status !== 'resolved' && r.category === a.category);
     const parts = [];
     if (out.matches.length) {
       parts.push(`I checked the items reported found and there ${out.matches.length === 1 ? 'is **1 possible match**' : `are **${out.matches.length} possible matches**`}. These are **not confirmed** — a staff member has to check them with you before anything is handed over.`);
@@ -281,6 +281,10 @@ function ruleBased(user, messages, state) {
 // --------------------------------------------------------- Claude (optional)
 // Claude reads the conversation and returns structured fields plus a short,
 // friendly reply. The server validates every field and adds the facts itself.
+// On Netlify the client gets its credentials from AI Gateway automatically.
+let anthropic = null;
+const claude = () => (anthropic ??= new Anthropic({ timeout: config.ai.timeoutMs, maxRetries: 0 }));
+
 async function claudeAssist(user, messages, state) {
   const categories = matching.vocab.categories.map((c) => c.id);
   const colors = matching.vocab.colors.map((c) => c.id);
@@ -295,21 +299,7 @@ Strict rules:
 Return ONLY JSON: {"intent":"lost|found|status|other","category":"<one of ${categories.join(',')}> or null","color":"<one of ${colors.join(',')}> or null","area":"<one of ${areas.join(',')}> or null","features":["short phrases the user gave"],"days_ago":<number or null>,"item_name":"<short name or null>","enough_detail":true|false,"reply":"<your message, max 70 words>","quick_replies":["up to 4 short options"]}`;
   const convo = messages.map((m) => ({ role: m.role, content: clean(m.content, 1000) }));
   if (convo[0]?.role !== 'user') convo.shift();
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), config.ai.timeoutMs);
-  let data;
-  try {
-    const resp = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      signal: ctrl.signal,
-      headers: { 'content-type': 'application/json', 'x-api-key': config.ai.apiKey, 'anthropic-version': '2023-06-01' },
-      body: JSON.stringify({ model: config.ai.model, max_tokens: 600, system, messages: convo }),
-    });
-    if (!resp.ok) throw new Error(`Anthropic API ${resp.status}`);
-    data = await resp.json();
-  } finally {
-    clearTimeout(timer);
-  }
+  const data = await claude().messages.create({ model: config.ai.model, max_tokens: 600, system, messages: convo });
   const text = (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
   const json = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
   const pick = (v, list) => (list.includes(v) ? v : null);
@@ -334,9 +324,9 @@ Return ONLY JSON: {"intent":"lost|found|status|other","category":"<one of ${cate
   const quick = (Array.isArray(json.quick_replies) ? json.quick_replies : []).slice(0, 4).map((q) => clean(q, 40));
 
   const out = { reply, quickReplies: quick, matches: [], draft: null, intent: u.intent, notices: [], state };
-  if (u.intent === 'status') return { ...out, ...statusFacts(user, u.codes) };
+  if (u.intent === 'status') return { ...out, ...(await statusFacts(user, u.codes)) };
   if (u.intent === 'lost' && json.enough_detail && u.attrs.category) {
-    out.matches = findPossibleMatches(user, u);
+    out.matches = await findPossibleMatches(user, u);
     out.draft = makeDraft('lost', u, userTurns);
     out.reply += out.matches.length
       ? `\n\nI checked the items reported found: there ${out.matches.length === 1 ? 'is **1 possible match**' : `are **${out.matches.length} possible matches**`}. They are **not confirmed** — staff must verify them with you first.`
@@ -356,7 +346,7 @@ Return ONLY JSON: {"intent":"lost|found|status|other","category":"<one of ${cate
   return out;
 }
 
-async function respond(user, body) {
+export async function respond(user, body) {
   const raw = Array.isArray(body.messages) ? body.messages.slice(-20) : [];
   const messages = raw
     .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
@@ -368,17 +358,15 @@ async function respond(user, body) {
   }
   const state = body.state && typeof body.state === 'object' ? { asked: Array.isArray(body.state.asked) ? body.state.asked.slice(0, 10).map(String) : [], lastAsked: body.state.lastAsked ? String(body.state.lastAsked) : undefined } : {};
 
-  if (config.ai.apiKey) {
+  if (config.ai.enabled) {
     try {
       const r = await claudeAssist(user, messages, state);
       return { ...r, engine: 'claude' };
     } catch (err) {
       console.warn('[assistant] Claude unavailable, using built-in assistant:', err.message);
-      const r = ruleBased(user, messages, state);
+      const r = await ruleBased(user, messages, state);
       return { ...r, engine: 'built-in', fallback: true };
     }
   }
-  return { ...ruleBased(user, messages, state), engine: 'built-in' };
+  return { ...(await ruleBased(user, messages, state)), engine: 'built-in' };
 }
-
-module.exports = { respond, understand, ruleBased };

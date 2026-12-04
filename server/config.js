@@ -1,40 +1,20 @@
-'use strict';
 // Central configuration. Every value can be set through an environment
 // variable (see .env.example). Nothing secret is hard-coded here.
-const path = require('path');
-const fs = require('fs');
-
-// Minimal .env loader so the app runs without extra dependencies.
-(function loadDotEnv() {
-  const file = path.join(__dirname, '..', '.env');
-  if (!fs.existsSync(file)) return;
-  for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
-    const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/);
-    if (!m || line.trim().startsWith('#')) continue;
-    let v = m[2];
-    if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
-    if (process.env[m[1]] === undefined) process.env[m[1]] = v;
-  }
-})();
-
 const env = process.env;
-const root = path.join(__dirname, '..');
 
 const config = {
-  port: Number(env.PORT || 3000),
-  isProduction: env.NODE_ENV === 'production',
-  dataDir: path.resolve(root, env.DATA_DIR || 'data'),
-  // Cookies are marked Secure in production (HTTPS). Override with COOKIE_SECURE=false
-  // only when testing a production build over plain http on localhost.
-  cookieSecure: env.COOKIE_SECURE ? env.COOKIE_SECURE === 'true' : env.NODE_ENV === 'production',
+  // Cookies are marked Secure except when the request comes to localhost.
+  // Set COOKIE_SECURE=true/false to force one or the other.
+  cookieSecure: env.COOKIE_SECURE ? env.COOKIE_SECURE === 'true' : null,
   sessionHours: Number(env.SESSION_HOURS || 12),
 
   // Which identity provider checks passwords:
   //   "local" – development account directory stored in the app database (default)
   //   "ldap"  – AUI Active Directory / LDAP bind (needs LDAP_* settings below)
   authProvider: (env.AUTH_PROVIDER || 'local').toLowerCase(),
-  // Seed the development accounts (student + staff test users) on first start.
-  seedDevAccounts: env.SEED_DEV_ACCOUNTS ? env.SEED_DEV_ACCOUNTS === 'true' : env.NODE_ENV !== 'production',
+  // The three test accounts are created when DEV_ACCOUNT_PASSWORD is set,
+  // unless SEED_DEV_ACCOUNTS=false.
+  seedDevAccounts: env.SEED_DEV_ACCOUNTS !== 'false',
   emailDomain: (env.AUI_EMAIL_DOMAIN || 'aui.ma').toLowerCase(),
 
   ldap: {
@@ -55,11 +35,15 @@ const config = {
   },
 
   ai: {
-    // When ANTHROPIC_API_KEY is set the assistant uses Claude for language
-    // understanding. Without it, the built-in rule-based assistant is used.
-    apiKey: env.ANTHROPIC_API_KEY || '',
+    // On Netlify, AI Gateway provides the Anthropic credentials automatically,
+    // so the assistant uses Claude for language understanding. Set
+    // ASSISTANT_ENGINE=built-in to always use the rule-based assistant.
+    get enabled() {
+      return env.ASSISTANT_ENGINE !== 'built-in' && Boolean(env.ANTHROPIC_API_KEY);
+    },
     model: env.ANTHROPIC_MODEL || 'claude-sonnet-5-5',
-    timeoutMs: Number(env.ANTHROPIC_TIMEOUT_MS || 20000),
+    // Netlify needs a response within 20 s, so the model gets a bit less than that.
+    timeoutMs: Number(env.ANTHROPIC_TIMEOUT_MS || 12000),
   },
 
   uploads: {
@@ -67,8 +51,4 @@ const config = {
   },
 };
 
-config.uploadDir = path.join(config.dataDir, 'uploads');
-config.dbFile = path.join(config.dataDir, 'gofind.sqlite');
-fs.mkdirSync(config.uploadDir, { recursive: true });
-
-module.exports = config;
+export default config;
