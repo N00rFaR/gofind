@@ -1,6 +1,6 @@
 # GoFind: notes for testing
 
-Hosted app: **https://project-deployment-300a2a.netlify.app**
+Hosted app: **https://agent-6b120293b0aba8e--project-deployment-300a2a.netlify.app/#/**
 
 The first visit after a quiet period can take a few seconds while the server starts.
 

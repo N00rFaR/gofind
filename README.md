@@ -22,7 +22,7 @@ CSC 3324 Software Engineering · Al Akhawayn University · Fall 2026
 
 | What | Link |
 |---|---|
-| Hosted app | https://project-deployment-300a2a.netlify.app |
+| Hosted app | https://agent-6b120293b0aba8e--project-deployment-300a2a.netlify.app/#/ |
 | Code repository | https://github.com/N00rFaR/gofind |
 | Figma prototype | _add your Figma link here_ |
 | Testing notes (login details, sample inputs) | [`TESTING.md`](TESTING.md) |
